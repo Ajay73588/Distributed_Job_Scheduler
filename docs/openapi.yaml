@@ -1,0 +1,641 @@
+openapi: 3.0.3
+info:
+  title: Distributed Job Scheduler API
+  version: "1.0.0"
+  description: >
+    REST API for the Distributed Job Scheduler. See docs/API_DOCUMENTATION.md
+    for the complete human-readable reference (all endpoints); this spec
+    covers the full resource model and representative operations for each
+    resource, suitable for import into Swagger UI / Postman / codegen tools.
+servers:
+  - url: http://localhost:4000
+    description: Local development
+
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  timestamp: { type: string, format: date-time }
+
+  /api/auth/register:
+    post:
+      summary: Register a new user
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, fullName]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 10 }
+                fullName: { type: string }
+      responses:
+        "201":
+          description: User created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: "#/components/schemas/UserSummary" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/auth/login:
+    post:
+      summary: Log in and receive a token pair
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/TokenPair"
+                  - type: object
+                    properties:
+                      user: { $ref: "#/components/schemas/UserSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/auth/refresh:
+    post:
+      summary: Rotate a refresh token for a new token pair
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        "200":
+          description: New token pair
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenPair" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/auth/logout:
+    post:
+      summary: Revoke a refresh token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        "204": { description: Logged out }
+
+  /api/organizations:
+    post:
+      summary: Create an organization (caller becomes its first ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, slug]
+              properties:
+                name: { type: string }
+                slug: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  organization: { $ref: "#/components/schemas/Organization" }
+                  membership: { $ref: "#/components/schemas/Membership" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    get:
+      summary: List organizations the caller belongs to
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  organizations:
+                    type: array
+                    items: { $ref: "#/components/schemas/Organization" }
+
+  /api/organizations/{organizationId}:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+    get:
+      summary: Get an organization
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { organization: { $ref: "#/components/schemas/Organization" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      summary: Update an organization (ADMIN)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { name: { type: string }, slug: { type: string } }
+      responses:
+        "200": { description: Updated }
+    delete:
+      summary: Soft-delete an organization (ADMIN)
+      responses:
+        "204": { description: Deleted }
+
+  /api/organizations/{organizationId}/projects:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+    post:
+      summary: Create a project (OPERATOR)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, slug]
+              properties: { name: { type: string }, slug: { type: string } }
+      responses:
+        "201": { description: Created }
+    get:
+      summary: List projects in an organization (VIEWER)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  projects:
+                    type: array
+                    items: { $ref: "#/components/schemas/Project" }
+
+  /api/organizations/{organizationId}/projects/{projectId}/queues:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+    post:
+      summary: Create a queue (OPERATOR)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                priority: { type: integer, minimum: 0, maximum: 100 }
+                defaultRetryPolicyId: { type: string, format: uuid, nullable: true }
+      responses:
+        "201": { description: Created }
+    get:
+      summary: List queues in a project (VIEWER)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  queues:
+                    type: array
+                    items: { $ref: "#/components/schemas/Queue" }
+
+  /api/organizations/{organizationId}/projects/{projectId}/queues/{queueId}/pause:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+      - $ref: "#/components/parameters/queueId"
+    post:
+      summary: Pause a queue (OPERATOR) - stops new claims, submission still allowed
+      responses:
+        "200": { description: Paused }
+
+  /api/organizations/{organizationId}/projects/{projectId}/queues/{queueId}/resume:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+      - $ref: "#/components/parameters/queueId"
+    post:
+      summary: Resume a paused queue (OPERATOR)
+      responses:
+        "200": { description: Resumed }
+
+  /api/organizations/{organizationId}/projects/{projectId}/queues/{queueId}/jobs:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+      - $ref: "#/components/parameters/queueId"
+    post:
+      summary: Submit a job to a queue (OPERATOR)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, payload]
+              properties:
+                type: { type: string }
+                payload: {}
+                priority: { type: integer, minimum: 0, maximum: 100 }
+                scheduledAt: { type: string, format: date-time }
+                idempotencyKey: { type: string }
+                batchId: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Job created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job: { $ref: "#/components/schemas/Job" }
+                  deduplicated: { type: boolean, example: false }
+        "200":
+          description: Deduplicated - an existing job with this idempotencyKey was returned
+    get:
+      summary: List jobs in a queue (VIEWER)
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/JobStatus" }
+        - name: type
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, maximum: 200 }
+        - name: cursor
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobs:
+                    type: array
+                    items: { $ref: "#/components/schemas/Job" }
+
+  /api/organizations/{organizationId}/jobs/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Get a job (VIEWER)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { job: { $ref: "#/components/schemas/Job" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/organizations/{organizationId}/jobs/{jobId}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Cancel a QUEUED or SCHEDULED job (OPERATOR)
+      responses:
+        "200": { description: Cancelled }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/organizations/{organizationId}/jobs/{jobId}/requeue:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Requeue a DEAD_LETTER job for another attempt cycle (OPERATOR)
+      responses:
+        "200": { description: Requeued }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/organizations/{organizationId}/jobs/{jobId}/logs:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Execution log history for a job (VIEWER)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  executionLogs:
+                    type: array
+                    items: { $ref: "#/components/schemas/ExecutionLog" }
+
+  /api/organizations/{organizationId}/workers:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+    get:
+      summary: List workers serving this organization's queues (VIEWER)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  workers:
+                    type: array
+                    items: { $ref: "#/components/schemas/Worker" }
+
+  /api/organizations/{organizationId}/metrics/overview:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+    get:
+      summary: Aggregate metrics for the dashboard (VIEWER)
+      parameters:
+        - name: windowMinutes
+          in: query
+          schema: { type: integer, default: 60, maximum: 10080 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MetricsOverview" }
+
+  /api/organizations/{organizationId}/dead-letter-jobs:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+    get:
+      summary: List dead-lettered jobs (VIEWER)
+      parameters:
+        - name: resolved
+          in: query
+          schema: { type: string, enum: ["true", "false"] }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deadLetterEntries:
+                    type: array
+                    items: { $ref: "#/components/schemas/DeadLetterEntry" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    organizationId:
+      name: organizationId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    projectId:
+      name: projectId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    queueId:
+      name: queueId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: State or uniqueness conflict
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing/invalid credentials
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: NOT_FOUND }
+            message: { type: string }
+            details: { type: object, nullable: true }
+
+    JobStatus:
+      type: string
+      enum: [SCHEDULED, QUEUED, CLAIMED, RUNNING, COMPLETED, FAILED, RETRYING, DEAD_LETTER, CANCELLED]
+
+    Role:
+      type: string
+      enum: [VIEWER, OPERATOR, ADMIN]
+
+    TokenPair:
+      type: object
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+
+    UserSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        fullName: { type: string }
+
+    Organization:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+
+    Membership:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        role: { $ref: "#/components/schemas/Role" }
+        userId: { type: string, format: uuid }
+
+    Project:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+
+    Queue:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        state: { type: string, enum: [ACTIVE, PAUSED] }
+        priority: { type: integer }
+        defaultRetryPolicyId: { type: string, format: uuid, nullable: true }
+
+    Job:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string }
+        payload: {}
+        status: { $ref: "#/components/schemas/JobStatus" }
+        priority: { type: integer }
+        attemptCount: { type: integer }
+        maxAttempts: { type: integer }
+        queueId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        scheduledAt: { type: string, format: date-time }
+        lastError: { type: string, nullable: true }
+
+    ExecutionLog:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        attemptNumber: { type: integer }
+        outcome: { type: string, enum: [SUCCESS, FAILURE, TIMEOUT] }
+        errorMessage: { type: string, nullable: true }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+        durationMs: { type: integer }
+        workerId: { type: string, format: uuid, nullable: true }
+
+    Worker:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        hostname: { type: string }
+        processId: { type: string }
+        status: { type: string, enum: [IDLE, BUSY, DRAINING, OFFLINE] }
+        lastHeartbeatAt: { type: string, format: date-time }
+        concurrency: { type: integer }
+        queues:
+          type: array
+          items:
+            type: object
+            properties: { id: { type: string, format: uuid }, name: { type: string } }
+
+    MetricsOverview:
+      type: object
+      properties:
+        jobStatusCounts:
+          type: object
+          additionalProperties: { type: integer }
+        queueDepths:
+          type: array
+          items:
+            type: object
+            properties:
+              queueId: { type: string, format: uuid }
+              queueName: { type: string }
+              depth: { type: integer }
+        workerHealth:
+          type: object
+          properties:
+            total: { type: integer }
+            idle: { type: integer }
+            busy: { type: integer }
+            draining: { type: integer }
+            offline: { type: integer }
+        throughput:
+          type: object
+          properties:
+            windowMinutes: { type: integer }
+            succeeded: { type: integer }
+            failed: { type: integer }
+        deadLetterDepth: { type: integer }
+
+    DeadLetterEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        reason: { type: string }
+        enqueuedAt: { type: string, format: date-time }
+        resolved: { type: boolean }
+        job:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            type: { type: string }
+            queueId: { type: string, format: uuid }
+            attemptCount: { type: integer }
+            maxAttempts: { type: integer }
